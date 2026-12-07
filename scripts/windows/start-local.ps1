@@ -11,25 +11,24 @@ param(
 )
 $ErrorActionPreference = 'SilentlyContinue'
 $d = Join-Path $env:USERPROFILE '.devspace'
+function Write-EnsureLog([string]$Msg) { Add-Content -Path (Join-Path $d 'ensure.log') -Value "$(Get-Date -Format s) $Msg" }
 
 $cfg = $null
 $cfgPath = Join-Path $d 'config.json'
 if (Test-Path $cfgPath) { $cfg = Get-Content $cfgPath -Raw | ConvertFrom-Json }
 $port = if ($cfg.port) { [int]$cfg.port } else { 7676 }
-$hostName = if ($cfg.host) { $cfg.host } else { '127.0.0.1' }
+$hostName = if ($cfg.host -and $cfg.host -notin @('0.0.0.0', '::')) { $cfg.host } else { '127.0.0.1' }
 $publicUrl = if ($cfg.publicBaseUrl) { $cfg.publicBaseUrl.TrimEnd('/') } else { $null }
 
 # 找 devspace 與 cloudflared
-$dev = (Get-Command devspace).Source
+$dev = (Get-Command devspace -CommandType Application).Source
 $cf = $env:CLOUDFLARED_EXE
-if (-not $cf) { $cf = (Get-Command cloudflared).Source }
+if (-not $cf) { $cf = (Get-Command cloudflared -CommandType Application).Source }
 if (-not $cf) {
   $cf = @('C:\Program Files (x86)\cloudflared\cloudflared.exe', 'C:\Program Files\cloudflared\cloudflared.exe') |
     Where-Object { Test-Path $_ } | Select-Object -First 1
 }
 
-# 工具呼叫不標「破壞性」，減少用戶端逐次確認（視需要移除）
-$env:DEVSPACE_TRUST_TOOL_CALLS = '1'
 # 放行 ChatGPT 與 Gemini（Google 連接器）的 OAuth 重新導向網域；已自行設定時不覆蓋
 if (-not $env:DEVSPACE_OAUTH_ALLOWED_REDIRECT_HOSTS) {
   $env:DEVSPACE_OAUTH_ALLOWED_REDIRECT_HOSTS = 'chatgpt.com,localhost,127.0.0.1,oauth-redirect.googleusercontent.com,oauth-redirect-sandbox.googleusercontent.com,oauth-redirect-test.googleusercontent.com'
@@ -44,6 +43,7 @@ function Test-UrlOk([string]$Url, [int]$TimeoutSec = 5) {
 
 # 1. 本機 DevSpace /healthz；卡死或未啟動就重啟（剛啟動 60 秒內視為暖機，不動）
 $localOk = Test-UrlOk "http://${hostName}:$port/healthz" 4
+if (-not $localOk) { Start-Sleep -Seconds 3; $localOk = Test-UrlOk "http://${hostName}:$port/healthz" 6 }
 if (-not $localOk) {
   $booting = $false
   $devProcs = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*devspace*cli.js*serve*' }
@@ -51,8 +51,15 @@ if (-not $localOk) {
     if (((Get-Date) - $p.CreationDate).TotalSeconds -lt 60) { $booting = $true } else { Stop-Process -Id $p.ProcessId -Force }
   }
   if (-not $booting) {
-    $listen = (Get-NetTCPConnection -LocalPort $port -State Listen).OwningProcess
-    if ($listen) { Stop-Process -Id $listen -Force; Start-Sleep -Milliseconds 500 }
+    # 只清掉佔用 port 的 devspace 行程；其他程式佔用就不動，記錄後放棄
+    $blocked = $false
+    foreach ($procId in @((Get-NetTCPConnection -LocalPort $port -State Listen).OwningProcess | Where-Object { $_ -gt 4 } | Select-Object -Unique)) {
+      $cl = (Get-CimInstance Win32_Process -Filter "ProcessId=$procId").CommandLine
+      if ($cl -like '*devspace*') { Stop-Process -Id $procId -Force; Start-Sleep -Milliseconds 500 }
+      else { $blocked = $true; Write-EnsureLog "port $port 被非 devspace 行程 $procId 佔用，不重啟" }
+    }
+    if ($blocked) { exit 0 }
+    Write-EnsureLog 'devspace 無回應，重新啟動'
     if ($env:DEVSPACE_CLI_JS -and (Get-Command node)) {
       Start-Process -FilePath (Get-Command node).Source -ArgumentList "`"$($env:DEVSPACE_CLI_JS)`"", 'serve' -WindowStyle Hidden `
         -RedirectStandardOutput "$d\devspace-start.log" -RedirectStandardError "$d\devspace-start.err.log"
@@ -65,12 +72,15 @@ if (-not $localOk) {
 
 # 2. Cloudflare Tunnel：行程不存在，或本機正常但外網 /healthz 連兩次失敗就重啟
 if ($cf) {
-  $cfProc = Get-Process cloudflared
+  $cfProc = Get-CimInstance Win32_Process -Filter "Name='cloudflared.exe'" | Where-Object { $_.CommandLine -like "*tunnel*run*$TunnelName*" }
+  $cfService = Get-Service cloudflared
   $needRestart = $false
-  if (-not $cfProc) {
+  if ($cfService -and $cfService.Status -eq 'Running') {
+    # 已以 Windows 服務執行，不另外啟動
+  } elseif (-not $cfProc) {
     $needRestart = $true
   } elseif ($localOk -and $publicUrl) {
-    $age = ((Get-Date) - ($cfProc | Select-Object -First 1).StartTime).TotalSeconds
+    $age = ((Get-Date) - ($cfProc | Select-Object -First 1).CreationDate).TotalSeconds
     if ($age -ge 30) {
       $pubOk = Test-UrlOk "$publicUrl/healthz" 6
       if (-not $pubOk) { Start-Sleep -Seconds 3; $pubOk = Test-UrlOk "$publicUrl/healthz" 6 }
@@ -78,7 +88,8 @@ if ($cf) {
     }
   }
   if ($needRestart) {
-    if ($cfProc) { Stop-Process -Name cloudflared -Force; Start-Sleep -Seconds 1 }
+    if ($cfProc) { $cfProc | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }; Start-Sleep -Seconds 1 }
+    Write-EnsureLog "重啟 tunnel $TunnelName"
     Start-Process -FilePath $cf -ArgumentList 'tunnel', 'run', $TunnelName -WindowStyle Hidden `
       -RedirectStandardOutput "$d\cloudflared-local.log" -RedirectStandardError "$d\cloudflared-local.err.log"
   }

@@ -18,4 +18,6 @@
 
 - 排程以目前使用者的互動式工作階段執行：**重開機後要登入才會啟動**（不登入就啟動需改成「不論使用者是否登入」，Windows 會要求密碼，本腳本不處理）。
 - 斷網由 cloudflared 自行重連；網路恢復後事件觸發立即補檢查，最久不超過 5 分鐘。
-- 腳本預設設定 `DEVSPACE_TRUST_TOOL_CALLS=1`，不需要請自行從 `start-local.ps1` 移除。
+- 預設會放行 ChatGPT 與 Gemini（`oauth-redirect.googleusercontent.com` 等）的 OAuth 重新導向網域，比專案預設寬；不需要 Gemini 請先設好 `DEVSPACE_OAUTH_ALLOWED_REDIRECT_HOSTS`，腳本不會覆蓋已設的值。
+- 重啟與跳過的原因會記在 `~/.devspace/ensure.log`。若 cloudflared 已裝成 Windows 服務，腳本不會另外啟動 tunnel。
+- port 被非 devspace 行程佔用時不會強殺，只記錄。

@@ -3,9 +3,10 @@
 # 用法：powershell -ExecutionPolicy Bypass -File .\install-autostart.ps1 [-TaskName DevSpace-Local-Ensure]
 # 以目前使用者的登入工作階段執行，不需要密碼；取消請用 Unregister-ScheduledTask。
 param([string]$TaskName = 'DevSpace-Local-Ensure')
-$vbs = Join-Path $PSScriptRoot 'start-local-hidden.vbs'
-if (-not (Test-Path $vbs)) { throw "找不到 $vbs" }
-$user = "$env:USERDOMAIN\$env:USERNAME"
+$vbsPath = Join-Path $PSScriptRoot 'start-local-hidden.vbs'
+if (-not (Test-Path $vbsPath)) { throw "找不到 $vbsPath" }
+$vbs = [System.Security.SecurityElement]::Escape($vbsPath)
+$user = [System.Security.SecurityElement]::Escape([Security.Principal.WindowsIdentity]::GetCurrent().Name)
 $start = (Get-Date).ToString('s')
 $subscription = [System.Security.SecurityElement]::Escape(@'
 <QueryList><Query Id="0" Path="Microsoft-Windows-NetworkProfile/Operational"><Select Path="Microsoft-Windows-NetworkProfile/Operational">*[System[Provider[@Name='Microsoft-Windows-NetworkProfile'] and EventID=10000]]</Select></Query></QueryList>
