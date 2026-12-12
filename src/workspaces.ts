@@ -509,7 +509,26 @@ const SKIPPED_CONTEXT_DIRS = new Set([
   ".next",
   ".turbo",
   ".cache",
+  "Windows",
+  "Program Files",
+  "Program Files (x86)",
+  "ProgramData",
+  "$Recycle.Bin",
+  "System Volume Information",
+  "AppData",
+  "anaconda3",
+  "miniconda3",
+  ".venv",
+  "venv",
+  "__pycache__",
+  "target",
+  "vendor",
 ]);
+
+const WALK_MAX_DEPTH = 5;
+const WALK_TIME_BUDGET_MS = 1500;
+const WALK_MAX_ENTRIES = 10000;
+const WALK_MAX_ENTRIES_PER_DIR = 2000;
 
 export function formatAgentsPath(path: string, workspaceRoot: string | undefined): string {
   if (!workspaceRoot) return path.split(sep).join("/");
@@ -555,27 +574,64 @@ async function tryRealpath(path: string): Promise<string | undefined> {
   }
 }
 
+// Breadth-first so shallow instruction files are found before the budget runs out,
+// and a per-directory cap so one huge directory cannot starve its siblings.
 async function walkWorkspace(
-  directory: string,
+  root: string,
   visit: (path: string, entry: { name: string; isFile(): boolean; isDirectory(): boolean }) => Promise<void> | void,
 ): Promise<void> {
-  let entries;
-  try {
-    entries = await opendir(directory);
-  } catch {
-    return;
-  }
+  const deadline = Date.now() + WALK_TIME_BUDGET_MS;
+  let visited = 0;
+  let truncatedReason: string | undefined;
+  const queue: Array<{ directory: string; depth: number }> = [{ directory: root, depth: 0 }];
 
-  for await (const entry of entries) {
-    const path = join(directory, entry.name);
-    if (entry.isDirectory()) {
-      if (!SKIPPED_CONTEXT_DIRS.has(entry.name)) {
-        await walkWorkspace(path, visit);
-      }
+  while (queue.length > 0) {
+    if (Date.now() >= deadline) {
+      truncatedReason = `time budget of ${WALK_TIME_BUDGET_MS}ms`;
+      break;
+    }
+    if (visited >= WALK_MAX_ENTRIES) {
+      truncatedReason = `entry limit of ${WALK_MAX_ENTRIES}`;
+      break;
+    }
+
+    const { directory, depth } = queue.shift()!;
+    let entries;
+    try {
+      entries = await opendir(directory);
+    } catch {
       continue;
     }
 
-    await visit(path, entry);
+    let inDirectory = 0;
+    for await (const entry of entries) {
+      if (inDirectory >= WALK_MAX_ENTRIES_PER_DIR) {
+        truncatedReason ??= `per-directory limit of ${WALK_MAX_ENTRIES_PER_DIR} in ${directory}`;
+        break;
+      }
+      if (visited >= WALK_MAX_ENTRIES || Date.now() >= deadline) {
+        truncatedReason ??= visited >= WALK_MAX_ENTRIES
+          ? `entry limit of ${WALK_MAX_ENTRIES}`
+          : `time budget of ${WALK_TIME_BUDGET_MS}ms`;
+        break;
+      }
+      inDirectory += 1;
+      visited += 1;
+
+      const path = join(directory, entry.name);
+      if (entry.isDirectory()) {
+        if (depth < WALK_MAX_DEPTH && !SKIPPED_CONTEXT_DIRS.has(entry.name)) {
+          queue.push({ directory: path, depth: depth + 1 });
+        }
+        continue;
+      }
+
+      await visit(path, entry);
+    }
+  }
+
+  if (truncatedReason) {
+    console.warn(`[devspace] instruction file scan of ${root} stopped early (${truncatedReason}); some AGENTS.md/CLAUDE.md files may not be listed.`);
   }
 }
 

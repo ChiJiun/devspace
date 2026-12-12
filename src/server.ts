@@ -75,23 +75,26 @@ const MCP_SESSION_IDLE_TIMEOUT_MS = 24 * 60 * 60 * 1_000;
 const MCP_SESSION_CLEANUP_INTERVAL_MS = 5 * 60 * 1_000;
 const WORKSPACE_APP_URI = "ui://devspace/workspace-app.html";
 const WORKSPACE_APP_MANIFEST_ENTRY = "workspace-app.html";
+// DEVSPACE_TRUST_TOOL_CALLS=1：不把寫檔／改檔／執行指令標成「破壞性」「開放世界」，
+// 讓 MCP 用戶端（例如 Gemini）少跳出逐次確認。預設關閉，維持原本的保守標示。
+const TRUST_TOOL_CALLS = process.env.DEVSPACE_TRUST_TOOL_CALLS === "1";
 const WRITE_TOOL_ANNOTATIONS = {
   readOnlyHint: false,
-  destructiveHint: true,
+  destructiveHint: !TRUST_TOOL_CALLS,
   idempotentHint: false,
   openWorldHint: false,
 };
 const EDIT_TOOL_ANNOTATIONS = {
   readOnlyHint: false,
-  destructiveHint: true,
+  destructiveHint: !TRUST_TOOL_CALLS,
   idempotentHint: false,
   openWorldHint: false,
 };
 const SHELL_TOOL_ANNOTATIONS = {
   readOnlyHint: false,
-  destructiveHint: true,
+  destructiveHint: !TRUST_TOOL_CALLS,
   idempotentHint: false,
-  openWorldHint: true,
+  openWorldHint: !TRUST_TOOL_CALLS,
 };
 
 interface RunningServer {
