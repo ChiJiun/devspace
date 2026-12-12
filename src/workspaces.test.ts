@@ -12,6 +12,33 @@ import { WorkspaceRegistry } from "./workspaces.js";
 
 const execFileAsync = promisify(execFile);
 
+test("instruction file discovery is breadth-first so a huge directory cannot hide shallow or depth-limited files", async (t) => {
+  const context = await fixture(t);
+  const huge = join(context.root, "a-huge");
+  await mkdir(huge);
+  // More entries than the whole-scan limit, listed before the sibling directories.
+  for (let start = 0; start < 10_050; start += 200) {
+    await Promise.all(
+      Array.from({ length: Math.min(200, 10_050 - start) }, (_, offset) =>
+        writeFile(join(huge, `file-${start + offset}.txt`), ""),
+      ),
+    );
+  }
+  await mkdir(join(context.root, "z-shallow"));
+  await writeFile(join(context.root, "z-shallow", "AGENTS.md"), "shallow\n");
+  await mkdir(join(context.root, "b", "1", "2", "3", "4"), { recursive: true });
+  await writeFile(join(context.root, "b", "1", "2", "3", "4", "AGENTS.md"), "depth five\n");
+  await mkdir(join(context.root, "b", "1", "2", "3", "4", "5"));
+  await writeFile(join(context.root, "b", "1", "2", "3", "4", "5", "AGENTS.md"), "depth six\n");
+
+  const opened = await context.registry.openWorkspace(context.root);
+  const paths = opened.availableAgentsFiles.map((file) => file.path);
+
+  assert.ok(paths.includes(join(context.root, "z-shallow", "AGENTS.md")));
+  assert.ok(paths.includes(join(context.root, "b", "1", "2", "3", "4", "AGENTS.md")));
+  assert.ok(!paths.includes(join(context.root, "b", "1", "2", "3", "4", "5", "AGENTS.md")));
+});
+
 test("a checkout exposes initial and nested instruction context while filtering outside symlinks", async (t) => {
   const context = await fixture(t);
   const opened = await context.registry.openWorkspace(context.root);
