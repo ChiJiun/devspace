@@ -509,7 +509,25 @@ const SKIPPED_CONTEXT_DIRS = new Set([
   ".next",
   ".turbo",
   ".cache",
+  "Windows",
+  "Program Files",
+  "Program Files (x86)",
+  "ProgramData",
+  "$Recycle.Bin",
+  "System Volume Information",
+  "AppData",
+  "anaconda3",
+  "miniconda3",
+  ".venv",
+  "venv",
+  "__pycache__",
+  "target",
+  "vendor",
 ]);
+
+const WALK_MAX_DEPTH = 5;
+const WALK_TIME_BUDGET_MS = 1500;
+const WALK_MAX_ENTRIES = 10000;
 
 export function formatAgentsPath(path: string, workspaceRoot: string | undefined): string {
   if (!workspaceRoot) return path.split(sep).join("/");
@@ -558,7 +576,16 @@ async function tryRealpath(path: string): Promise<string | undefined> {
 async function walkWorkspace(
   directory: string,
   visit: (path: string, entry: { name: string; isFile(): boolean; isDirectory(): boolean }) => Promise<void> | void,
+  depth = 0,
+  budget: { deadline: number; visited: number } = {
+    deadline: Date.now() + WALK_TIME_BUDGET_MS,
+    visited: 0,
+  },
 ): Promise<void> {
+  if (depth > WALK_MAX_DEPTH || Date.now() >= budget.deadline || budget.visited >= WALK_MAX_ENTRIES) {
+    return;
+  }
+
   let entries;
   try {
     entries = await opendir(directory);
@@ -567,10 +594,15 @@ async function walkWorkspace(
   }
 
   for await (const entry of entries) {
+    budget.visited += 1;
+    if (Date.now() >= budget.deadline || budget.visited >= WALK_MAX_ENTRIES) {
+      break;
+    }
+
     const path = join(directory, entry.name);
     if (entry.isDirectory()) {
-      if (!SKIPPED_CONTEXT_DIRS.has(entry.name)) {
-        await walkWorkspace(path, visit);
+      if (depth < WALK_MAX_DEPTH && !SKIPPED_CONTEXT_DIRS.has(entry.name)) {
+        await walkWorkspace(path, visit, depth + 1, budget);
       }
       continue;
     }
