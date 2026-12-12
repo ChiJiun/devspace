@@ -35,6 +35,19 @@ if (SandboxManager.isSupportedPlatform() && dependencies.errors.length === 0) {
 
     const bash = tools.get("bash");
     assert.ok(bash, "Pi sandbox extension registers a bash tool");
+    // Some hosted runners forbid nested user namespaces even with the AppArmor sysctl relaxed.
+    // That is a property of the host kernel, not of DevSpace, so skip instead of failing.
+    const kernelBlocksSandbox = await bash.execute("bash-probe", { command: "true" }).then(
+      () => false,
+      (error: unknown) => {
+        if (/nested userns|setgroups|CAP_SYS_ADMIN/.test(String(error))) return true;
+        throw error;
+      },
+    );
+    if (kernelBlocksSandbox) {
+      console.log("Pi sandbox integration test skipped: the host kernel does not allow nested user namespaces.");
+    }
+    if (!kernelBlocksSandbox) {
     await bash.execute("bash-inside-write-test", {
       command: `touch '${join(workspace, "inside.txt")}'`,
     });
@@ -91,6 +104,7 @@ if (SandboxManager.isSupportedPlatform() && dependencies.errors.length === 0) {
       /Read-only file system|Command exited with code/,
       "sandboxed Pi bash cannot overwrite protected workspace environment files",
     );
+    }
   } finally {
     await releasePiSandboxSession(session);
     await rm(root, { recursive: true, force: true });
