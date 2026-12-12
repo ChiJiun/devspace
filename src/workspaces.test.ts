@@ -12,11 +12,11 @@ import { WorkspaceRegistry } from "./workspaces.js";
 
 const execFileAsync = promisify(execFile);
 
-test("instruction file discovery is breadth-first so a huge directory cannot hide shallow or depth-limited files", async (t) => {
+test("instruction file discovery caps each directory so a huge one cannot hide its siblings, and stops below depth five", async (t) => {
   const context = await fixture(t);
   const huge = join(context.root, "a-huge");
   await mkdir(huge);
-  // More entries than the whole-scan limit, listed before the sibling directories.
+  // More entries than the per-directory limit, listed before the sibling directories.
   for (let start = 0; start < 10_050; start += 200) {
     await Promise.all(
       Array.from({ length: Math.min(200, 10_050 - start) }, (_, offset) =>

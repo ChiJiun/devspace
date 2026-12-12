@@ -609,7 +609,12 @@ async function walkWorkspace(
         truncatedReason ??= `per-directory limit of ${WALK_MAX_ENTRIES_PER_DIR} in ${directory}`;
         break;
       }
-      if (visited >= WALK_MAX_ENTRIES || Date.now() >= deadline) break;
+      if (visited >= WALK_MAX_ENTRIES || Date.now() >= deadline) {
+        truncatedReason ??= visited >= WALK_MAX_ENTRIES
+          ? `entry limit of ${WALK_MAX_ENTRIES}`
+          : `time budget of ${WALK_TIME_BUDGET_MS}ms`;
+        break;
+      }
       inDirectory += 1;
       visited += 1;
 

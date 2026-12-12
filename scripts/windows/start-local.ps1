@@ -63,8 +63,10 @@ if (-not $localOk) {
     if ($blocked) { exit 0 }
     Write-EnsureLog 'devspace 無回應，重新啟動'
     if ($env:DEVSPACE_CLI_JS -and (Get-Command node)) {
-      Start-Process -FilePath (Get-Command node).Source -ArgumentList "`"$($env:DEVSPACE_CLI_JS)`"", 'serve' -WindowStyle Hidden `
-        -RedirectStandardOutput "$d\devspace-start.log" -RedirectStandardError "$d\devspace-start.err.log"
+      try {
+        Start-Process -FilePath (Get-Command node).Source -ArgumentList "`"$($env:DEVSPACE_CLI_JS)`"", 'serve' -WindowStyle Hidden -ErrorAction Stop `
+          -RedirectStandardOutput "$d\devspace-start.log" -RedirectStandardError "$d\devspace-start.err.log"
+      } catch { Write-EnsureLog "啟動 devspace 失敗：$($_.Exception.Message)" }
     } elseif ($dev) {
       try {
         Start-Process -FilePath $dev -ArgumentList 'serve' -WindowStyle Hidden -ErrorAction Stop `
