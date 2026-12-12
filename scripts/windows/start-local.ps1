@@ -21,7 +21,9 @@ $hostName = if ($cfg.host -and $cfg.host -notin @('0.0.0.0', '::')) { $cfg.host 
 $publicUrl = if ($cfg.publicBaseUrl) { $cfg.publicBaseUrl.TrimEnd('/') } else { $null }
 
 # 找 devspace 與 cloudflared
-$dev = (Get-Command devspace -CommandType Application).Source
+# npm 全域安裝會同時產生 devspace（sh）與 devspace.cmd，只取一個可直接執行的
+$dev = Get-Command devspace -CommandType Application | Where-Object { $_.Extension -in '.exe', '.cmd', '.bat' } |
+  Select-Object -First 1 -ExpandProperty Source
 $cf = $env:CLOUDFLARED_EXE
 if (-not $cf) { $cf = (Get-Command cloudflared -CommandType Application).Source }
 if (-not $cf) {
@@ -64,8 +66,12 @@ if (-not $localOk) {
       Start-Process -FilePath (Get-Command node).Source -ArgumentList "`"$($env:DEVSPACE_CLI_JS)`"", 'serve' -WindowStyle Hidden `
         -RedirectStandardOutput "$d\devspace-start.log" -RedirectStandardError "$d\devspace-start.err.log"
     } elseif ($dev) {
-      Start-Process -FilePath $dev -ArgumentList 'serve' -WindowStyle Hidden `
-        -RedirectStandardOutput "$d\devspace-start.log" -RedirectStandardError "$d\devspace-start.err.log"
+      try {
+        Start-Process -FilePath $dev -ArgumentList 'serve' -WindowStyle Hidden -ErrorAction Stop `
+          -RedirectStandardOutput "$d\devspace-start.log" -RedirectStandardError "$d\devspace-start.err.log"
+      } catch { Write-EnsureLog "啟動 devspace 失敗：$($_.Exception.Message)" }
+    } else {
+      Write-EnsureLog '找不到 devspace 執行檔，無法重啟'
     }
   }
 }
